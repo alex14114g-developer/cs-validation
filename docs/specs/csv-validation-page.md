@@ -26,7 +26,9 @@ self-contained `.html` file (inline CSS/JS, no build step, no network calls).
 - [ ] A doubled quote `""` inside a quoted field decodes to a single `"`.
 - [ ] Leading/trailing blank lines at the very start/end of the file don't
       crash the parser.
-- [ ] Parsing `validation-example1.csv` produces exactly one group with the
+- [ ] Parsing `appointments-single-group.csv` produces exactly one group with the
+      structure in section 2.
+- [ ] Parsing `appointments-multiple-group.csv` produces exactly two groups with the single group
       structure in section 2.
 
 ---
