@@ -1,0 +1,19 @@
+InputLine,employee id,
+NULL,1,
+,,
+id,identifier,period
+1,2,3
+3,5,
+,,
+,,
+1,2,3
+3,5,7
+4,5,
+,,
+id,code,date
+1,22,2026-01-01
+,,
+,,
+1,23,2026-01-01
+,,
+,error1,
