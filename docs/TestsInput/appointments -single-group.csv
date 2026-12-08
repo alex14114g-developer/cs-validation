@@ -17,3 +17,26 @@ id,code,date
 1,23,2026-01-01
 ,,
 ,error1,
+,,
+,,
+InputLine,employee id,
+NULL,2,
+,,
+id,identifier,period
+11,44,12
+33,53,
+,,
+,,
+11,44,12
+33,53,77
+44,5,
+,,
+id,code,date
+11,567,2026-01-01
+,,
+,,
+11,876,2026-01-01
+,,
+,error1,
+,,error2
+,,error3
