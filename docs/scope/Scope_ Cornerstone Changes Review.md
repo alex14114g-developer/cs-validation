@@ -19,20 +19,19 @@ A CSV file contains one or more **input changes groups**, each laid out as follo
 5. Two blank lines.
 6. header1's **Updated** rows (zero or more).
 7. One blank line.
-8. **header2** row (column names for dataset 2 — fully independent from header1), followed by header2's **Original** rows (zero or more).
-9. Two blank lines.
-10. header2's **Updated** rows (zero or more).
-11. One blank line.
-12. **Error message rows** (zero or more) — free-text sentences that may start at any column position (preceded by empty cells). Hidden by default, shown only on request, per group.
+8. **header2** row (column names for dataset 2) and its Original/Updated pair, laid out exactly like header1's — **but dataset 2 is optional**. Some groups have only dataset 1. There's no explicit marker for "no dataset 2"; the page figures it out from the id-column rule below (if the next row doesn't look like a dataset header, there's no dataset 2 in this group).
+9. **Error message rows** (zero or more) — free-text sentences that may start at any column position (preceded by empty cells). Hidden by default, shown only on request, per group.
 
-The next input changes group may or may not begin with a fresh `InputLine` header row.
+The next input changes group may or may not begin with a fresh `InputLine` header row, and may or may not be separated from the previous group by the "expected" number of blank lines — the parser identifies a new group by the `InputLine` marker itself, not by blank-line counting, so it isn't thrown off by extra, missing, or miscounted blank lines around a group boundary.
 
 Standard CSV comma delimiting and quoting (a value containing a comma is wrapped in double quotes).
 
+**The id column** — the first column of header1, and of header2 when present — isn't required to be named literally "id". Any column name ending in "id", case-insensitively (`id`, `ID`, `employee id`, `CustomerID`, ...) qualifies. This is also how the page tells a real dataset-2 header apart from an error line or the next group's header: if the candidate row's first column doesn't look like an id column, it isn't treated as dataset 2's header.
+
 ## Data model
 
-- header1 and header2 are **two completely independent datasets** (different sources, different columns, unrelated row ids). Everything below applies separately to each.
-- The **first column** of header1 (resp. header2) is the row id.
+- header1 and header2 are **two completely independent datasets** (different sources, different columns, unrelated row ids). Everything below applies separately to each. **Dataset 2 isn't always present** — a group may have only dataset 1, in which case nothing related to dataset 2 is shown for that group (no caption, no empty-state message — it simply isn't there).
+- The **first column** of header1 (resp. header2) is the row id. Its name only needs to end in "id" (case-insensitive) — it doesn't have to be literally "id".
 - Rows are matched between Original and Updated **by id, not by position**.
 - Every Original id is expected to exist in Updated. Updated may also contain ids not present in Original (new rows). If an Original id turns out to be missing from Updated anyway, the page still displays it rather than erroring out — see "Missing rows" below.
 
@@ -55,7 +54,7 @@ Standard CSV comma delimiting and quoting (a value containing a comma is wrapped
 - **Row display order**: changed rows first, then new rows, then missing rows — each kept in its own relative order — and, only when unchanged rows are shown (see below), they're appended last.
 - **"Hide unchanged rows"** (checked by default): when checked, only rows that differ are shown (changed, new, and missing rows). Unchecking it also shows unchanged rows (Original and Updated match exactly), plain with no highlight.
 - **"Hide unchanged columns"** (checked by default): when checked, hides any column (other than the id column) that has no differences anywhere in that dataset, so only columns that actually changed are shown. The table narrows to fit the remaining columns rather than stretching full-width, and a hidden column also disappears from the dataset's caption text. Crucially, toggling this never changes the width of a column that stays visible — tables always size to their own content, in both states, so nothing resizes, only the hidden columns' space disappears.
-- **"Show no changes only"** (unchecked by default): filters to show just the clean (no changes) dataset(s) within each line, hiding any dataset that has at least one change. A line can end up showing only one of its two datasets if the other has changes. Since error messages belong to the whole line rather than one dataset, hiding either dataset this way also hides that line's errors.
+- **"Show no changes only"** (unchecked by default): filters to show just the clean (no changes) dataset(s) within each line, hiding any dataset that has at least one change. A line can end up showing only one of its two datasets if the other has changes (a line with no dataset 2 at all is unaffected — it just shows dataset 1 as usual). Since error messages belong to the whole line rather than one dataset, hiding either dataset this way also hides that line's errors. Because every dataset shown under this filter is, by definition, entirely unchanged, checking it also disables "Hide unchanged rows" and "Hide unchanged columns" (forcing both off while it's active) — otherwise there'd be nothing left to show. Each is restored to its prior state when this filter is turned back off.
 - **"Show errors only"** (unchecked by default): filters to show just the lines that have at least one error message — in both Single Line (the line selector only lists matching lines) and All Lines (only matching lines are rendered) views.
 - **A summary line at the top of the page** reports the total number of input changes groups versus how many have at least one change, plus the total number of error messages and how many lines they're spread across, once a file is loaded. This summary always reflects the whole loaded file and is unaffected by any of the toggles above.
 - **Error messages are hidden by default**, with a per-line control to reveal them. This shown/hidden state stays as you left it ("sticky") when switching between lines or toggling any of the view options above — it only resets when a new file is loaded.

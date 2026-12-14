@@ -157,6 +157,12 @@
     font-size: 0.9rem;
     color: var(--muted);
   }
+  #controls label.disabled-label {
+    opacity: 0.5;
+  }
+  #controls label.disabled-label input {
+    cursor: not-allowed;
+  }
   #summary {
     font-weight: 600;
     margin-bottom: 1rem;
@@ -269,6 +275,16 @@
 
   // ---------- Group parsing ----------
 
+  function isGroupHeaderLine(line) {
+    const f = parseCSVLine(line);
+    return f[0] === "InputLine";
+  }
+
+  function looksLikeIdColumn(name) {
+    if (!name) return false;
+    return /id$/i.test(name.trim());
+  }
+
   function parseGroups(text) {
     const lines = splitLines(text);
     const groups = [];
@@ -278,7 +294,7 @@
 
     function consumeDataRows() {
       const rows = [];
-      while (i < n && !isBlankLine(lines[i])) {
+      while (i < n && !isBlankLine(lines[i]) && !isGroupHeaderLine(lines[i])) {
         rows.push(parseCSVLine(lines[i]));
         i++;
       }
@@ -307,6 +323,7 @@
         testInfo: [],
         header1: { columns: [], original: [], updated: [] },
         header2: { columns: [], original: [], updated: [] },
+        header2Present: false,
         errors: []
       };
       i++;
@@ -316,22 +333,39 @@
       if (consumeBlanks(1) < 1) warnings.push("Expected a blank line after the test-info row.");
 
       if (i < n) { group.header1.columns = parseCSVLine(lines[i]); i++; }
+      if (!looksLikeIdColumn(group.header1.columns[0])) {
+        warnings.push('Dataset 1 column "' + (group.header1.columns[0] || "") + '" is expected to end in "id".');
+      }
       group.header1.original = consumeDataRows();
 
-      if (consumeBlanks(2) < 2) warnings.push("Expected two blank lines before header1's Updated rows.");
+      if (!isGroupHeaderLine(lines[i] || "")) {
+        if (consumeBlanks(2) < 2) warnings.push("Expected two blank lines before header1's Updated rows.");
+        group.header1.updated = consumeDataRows();
+        if (!isGroupHeaderLine(lines[i] || "")) {
+          if (consumeBlanks(1) < 1) warnings.push("Expected a blank line after header1's Updated rows.");
+        }
+      }
 
-      group.header1.updated = consumeDataRows();
+      // header2 is optional: only treat the next row as header2's columns if
+      // its first column name looks like an id column. Otherwise, leave
+      // header2 empty and fall through to error/next-group handling.
+      if (i < n && !isBlankLine(lines[i]) && !isGroupHeaderLine(lines[i])) {
+        const candidate = parseCSVLine(lines[i]);
+        if (looksLikeIdColumn(candidate[0])) {
+          group.header2Present = true;
+          group.header2.columns = candidate;
+          i++;
+          group.header2.original = consumeDataRows();
 
-      if (consumeBlanks(1) < 1) warnings.push("Expected a blank line after header1's Updated rows.");
-
-      if (i < n) { group.header2.columns = parseCSVLine(lines[i]); i++; }
-      group.header2.original = consumeDataRows();
-
-      if (consumeBlanks(2) < 2) warnings.push("Expected two blank lines before header2's Updated rows.");
-
-      group.header2.updated = consumeDataRows();
-
-      if (consumeBlanks(1) < 1) warnings.push("Expected a blank line after header2's Updated rows.");
+          if (!isGroupHeaderLine(lines[i] || "")) {
+            if (consumeBlanks(2) < 2) warnings.push("Expected two blank lines before header2's Updated rows.");
+            group.header2.updated = consumeDataRows();
+            if (!isGroupHeaderLine(lines[i] || "")) {
+              if (consumeBlanks(1) < 1) warnings.push("Expected a blank line after header2's Updated rows.");
+            }
+          }
+        }
+      }
 
       while (i < n) {
         const trial = parseCSVLine(lines[i]);
@@ -558,9 +592,9 @@
     container.appendChild(h3);
 
     const diff1 = diffDataset(group.header1);
-    const diff2 = diffDataset(group.header2);
     const diff1Clean = !datasetHasChanges(diff1);
-    const diff2Clean = !datasetHasChanges(diff2);
+    const diff2 = group.header2Present ? diffDataset(group.header2) : null;
+    const diff2Clean = group.header2Present ? !datasetHasChanges(diff2) : true;
 
     if (!onlyCleanDatasets || diff1Clean) {
       container.appendChild(renderDataset(
@@ -568,7 +602,7 @@
         hideUnchangedRows, collapseUnchangedCols
       ));
     }
-    if (!onlyCleanDatasets || diff2Clean) {
+    if (group.header2Present && (!onlyCleanDatasets || diff2Clean)) {
       container.appendChild(renderDataset(
         group.header2, diff2, "Dataset 2",
         hideUnchangedRows, collapseUnchangedCols
@@ -739,31 +773,65 @@
     renderSingle(parseInt(groupSelect.value, 10));
   });
 
-  hideUnchangedRowsToggle.addEventListener("change", function () {
-    hideUnchangedRows = hideUnchangedRowsToggle.checked;
+  function rerenderCurrent() {
     if (viewMode === "all") {
       renderAll();
     } else {
       renderSingle(parseInt(groupSelect.value, 10));
     }
+  }
+
+  function setLabelDisabled(input, disabled) {
+    input.disabled = disabled;
+    const label = input.closest ? input.closest("label") : input.parentElement;
+    if (label) label.classList.toggle("disabled-label", disabled);
+  }
+
+  // When "Show no changes only" is active, every dataset still shown
+  // consists entirely of unchanged rows and unchanged columns by
+  // definition (that's what "no changes" means) - so "Hide unchanged
+  // rows/columns" would hide everything there is to see. Force both off
+  // and disable them while this mode is active; restore the user's prior
+  // choice when it's turned off again.
+  let savedHideRows = null;
+  let savedHideCols = null;
+
+  hideUnchangedRowsToggle.addEventListener("change", function () {
+    hideUnchangedRows = hideUnchangedRowsToggle.checked;
+    rerenderCurrent();
   });
 
   hideUnchangedColsToggle.addEventListener("change", function () {
     collapseUnchangedCols = hideUnchangedColsToggle.checked;
-    if (viewMode === "all") {
-      renderAll();
-    } else {
-      renderSingle(parseInt(groupSelect.value, 10));
-    }
+    rerenderCurrent();
   });
 
   onlyCleanToggle.addEventListener("change", function () {
     onlyCleanDatasets = onlyCleanToggle.checked;
-    if (viewMode === "all") {
-      renderAll();
+    if (onlyCleanDatasets) {
+      savedHideRows = hideUnchangedRowsToggle.checked;
+      savedHideCols = hideUnchangedColsToggle.checked;
+      hideUnchangedRowsToggle.checked = false;
+      hideUnchangedColsToggle.checked = false;
+      hideUnchangedRows = false;
+      collapseUnchangedCols = false;
+      setLabelDisabled(hideUnchangedRowsToggle, true);
+      setLabelDisabled(hideUnchangedColsToggle, true);
     } else {
-      renderSingle(parseInt(groupSelect.value, 10));
+      if (savedHideRows !== null) {
+        hideUnchangedRowsToggle.checked = savedHideRows;
+        hideUnchangedRows = savedHideRows;
+      }
+      if (savedHideCols !== null) {
+        hideUnchangedColsToggle.checked = savedHideCols;
+        collapseUnchangedCols = savedHideCols;
+      }
+      savedHideRows = null;
+      savedHideCols = null;
+      setLabelDisabled(hideUnchangedRowsToggle, false);
+      setLabelDisabled(hideUnchangedColsToggle, false);
     }
+    rerenderCurrent();
   });
 
   onlyErrorsToggle.addEventListener("change", function () {

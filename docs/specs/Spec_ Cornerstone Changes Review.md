@@ -15,6 +15,7 @@ Each structural unit parsed from the file (InputLine header + test-info + header
 - Parse with a proper CSV reader (handles double-quoted fields, embedded commas inside quotes, and `""` as an escaped quote). Never split on a bare comma.
 - Split the file into lines first, preserving **blank lines** (a line with zero characters after removing a trailing `\r`), since blank-line count is structurally meaningful.
 - A line consisting only of commas with empty fields (e.g. `,,`) counts as a **structural blank line** for group/section detection, since the sample file uses this form.
+- The start of the **next** input changes group (a line whose first column is exactly `InputLine`) is recognized independently of blank-line counts. Any data-row-consuming step stops immediately on such a line, even where the expected blank line(s) before it are missing, extra, or otherwise don't match the pattern in section 2 — the `InputLine` marker itself is the authoritative boundary, blank-line counting is secondary structure used only within a well-formed group.
 
 **Acceptance criteria:**
 
@@ -43,32 +44,36 @@ Group {
     original: Row[]
     updated: Row[]
   }
+  header2Present: boolean          // false when this group has no dataset 2 at all
   errors: string[]                // raw error lines, unparsed beyond CSV split
 }
 Row = string[]                    // raw cell values for one data row
 ```
+
+**The first column of header1 and of header2** (when present) is the id column for that dataset. Its *name* is not required to be literally "id" — any column name ending in "id", case-insensitively (`id`, `ID`, `employee id`, `CustomerID`, `custid`, ...) qualifies. A header whose first column name does **not** end in "id" produces a parser warning (surfaced, not silently ignored) but parsing still proceeds, treating that column as the id regardless — except for header2, where this same check is what determines whether header2 exists at all (see step 9 below).
+
+**Dataset 2 is optional.** Some input changes groups have only header1 — no header2 block at all. There is no explicit marker for "no dataset 2"; its absence is inferred: after header1 finishes, the next non-blank line is tentatively treated as header2's header row only if its first column name looks like an id column (per the rule above). If it doesn't — because it's actually an error line, or the start of the next group, or anything else — header2 is left absent (`header2Present: false`, with empty `columns`, `original`, `updated`) and that line is handled by whatever comes next (error lines or the next group), not consumed as header2.
 
 **State machine per input changes group**, consuming lines in order:
 
 1. Expect a header row whose first column is exactly `InputLine`. This both ends scanning for a new group and starts it.
 2. Next line → `testInfo`.
 3. Expect exactly 1 blank line.
-4. Next non-blank line → `header1.columns`.
-5. Consume data rows into `header1.original` until a blank line is hit.
-6. Expect a **second consecutive** blank line (confirms this is the Original→Updated transition, not a group boundary).
-7. Consume data rows into `header1.updated` until a blank line is hit.
-8. Expect exactly 1 blank line.
-9. Next non-blank line → `header2.columns`.
-10. Repeat steps 5–7 for `header2.original` / `header2.updated`.
-11. Expect exactly 1 blank line.
-12. Consume any remaining lines as `errors` **until** either EOF or a line whose first column is `InputLine` (start of the next group).
+4. Next non-blank line → `header1.columns`. Validate its first column name per the id-column rule above (warn, don't fail, if it doesn't match).
+5. Consume data rows into `header1.original` until a blank line **or** the start of the next group is hit.
+6. If not already at the next group's header: expect a **second consecutive** blank line (confirms this is the Original→Updated transition, not a group boundary), then consume data rows into `header1.updated` the same way, then expect exactly 1 blank line.
+7. **Header2 detection:** if the next line is non-blank, is not the start of the next group, and its first column name looks like an id column → treat it as `header2.columns`, set `header2Present: true`, and repeat steps 5–6 for `header2.original` / `header2.updated`. Otherwise, leave header2 untouched (absent) and do not consume that line here.
+8. Consume any remaining lines as `errors` **until** either EOF or a line whose first column is `InputLine` (start of the next group) — skipping any blank lines along the way.
 
 **Acceptance criteria:**
 
-- [ ] A file with a single input changes group matching `validation-example1.csv` parses into one `Group` with `header1.original.length === 2`, `header1.updated.length === 3`, `header2.original.length === 1`, `header2.updated.length === 1`, `errors.length === 1`.
-- [ ] A file with two input changes groups back-to-back (second group starting immediately with a new `InputLine` header, no gap) parses into two `Group` objects.
+- [ ] A file with a single input changes group matching `validation-example1.csv` parses into one `Group` with `header2Present === true`, `header1.original.length === 2`, `header1.updated.length === 3`, `header2.original.length === 1`, `header2.updated.length === 1`, `errors.length === 1`, and zero warnings.
+- [ ] A file with two input changes groups back-to-back (second group starting immediately with a new `InputLine` header, no gap) parses into two `Group` objects, even when the group boundary isn't preceded by the "expected" number of blank lines.
 - [ ] Zero Original rows and/or zero Updated rows for a header block is valid (empty array, not an error).
 - [ ] A header block consuming a single blank line (not double) before its Updated rows is caught as a malformed-group warning, not a silent misparse.
+- [ ] A group whose header1 block is immediately followed by the next group's `InputLine` row (no header2, no errors, no blank line at all) parses correctly: `header2Present === false`, `errors.length === 0`, and the next group starts at the right line.
+- [ ] A group with a real header2 block, whose id column is named something other than literally "id" (e.g. `CustomerID`), is correctly detected as present and parsed.
+- [ ] A dataset whose first column name doesn't end in "id" (e.g. `name`) still parses (that column is still used as the id), but produces a parser warning naming the offending column.
 
 ---
 
@@ -152,7 +157,7 @@ Each input changes group is labeled **"Line N"** in the UI, using its `testInfo`
 
 **Both modes, for each rendered line:**
 
-- Render header1's results then header2's results as two clearly separated tables/sections, subject to the "Show no changes only" filter below.
+- Render header1's results then, **only if `header2Present` is true for that group**, header2's results as a second, clearly separated table/ section — subject to the "Show no changes only" filter below. When a group has no dataset 2 at all, nothing is rendered for it: no caption, no "no differences" placeholder, no empty table. This is distinct from a dataset 2 that exists but happens to have zero rows, which still renders its caption and an appropriate empty-state message.
 - `changed`, `new`, and `missing` entries are always candidates for display; `unchanged` entries are additionally included only when "Hide unchanged rows" is off (see below). If a dataset has nothing to show under the current settings, show a brief message instead of an empty table ("No differences." when hiding unchanged rows and the dataset is fully clean; "No rows." when not hiding unchanged rows and the dataset is entirely empty).
 
 **Row display order**, within a dataset's table: all `changed` entries first, then all `new` entries, then all `missing` entries — each group keeping its own relative file order internally — and, only when unchanged rows are shown, all `unchanged` entries last. This is a deliberate grouping/reordering, not file order.
@@ -163,6 +168,7 @@ Each input changes group is labeled **"Line N"** in the UI, using its `testInfo`
 - **Checked (default):** only `changed`, `new`, and `missing` entries are rendered; `unchanged` entries are excluded.
 - **Unchecked:** `unchanged` entries are additionally rendered, appended last (see ordering above), as a single plain row each (Original and Updated are identical, so nothing to compare side by side), labeled distinctly (e.g. "—") with no highlight color.
 - Toggling re-renders the current view immediately, no reload.
+- **Disabled automatically while "Show no changes only" is checked** — see that checkbox's entry below for why, and what happens to this checkbox's state while disabled.
 
 **"Hide unchanged columns" checkbox — checked by default:**
 
@@ -172,14 +178,16 @@ Each input changes group is labeled **"Line N"** in the UI, using its `testInfo`
 - Every table always sizes to fit its own content (never stretched to fill the page), in both states. This means toggling this checkbox never changes the on-screen width of a column that remains visible — removing a column only removes that column and moves the table's right edge left with it, without resizing any surviving column.
 - The dataset's own caption (e.g. "Dataset 1 (id, period)") lists only the currently visible columns, computed from the same column set the table uses — a hidden column disappears from the caption too, not just the table.
 - Toggling re-renders immediately, no reload.
+- **Disabled automatically while "Show no changes only" is checked** — see that checkbox's entry below.
 
 **"Show no changes only" checkbox — unchecked by default:**
 
 - Applies to the whole page.
-- A dataset (header1 or header2, within one line) counts as having changes if it has at least one `changed`, `new`, or `missing` entry.
+- A dataset (header1 or header2, within one line) counts as having changes if it has at least one `changed`, `new`, or `missing` entry. A group with no dataset 2 at all (`header2Present: false`) is treated as vacuously clean for header2's purposes — it never counts as "hidden because of changes", since there's nothing there to hide or show either way.
 - **Checked:** a dataset section is rendered only if it has no changes (fully clean); a dataset with changes is skipped entirely for that line (its sibling dataset in the same line may still render if it's clean).
 - This filters at the dataset level, not the line level — a line can show one of its two datasets and hide the other.
 - Error messages belong to the whole line, not to a specific dataset (the file format has one error block per line, after both datasets). So: if this filter hides **either** dataset in a line, that line's error toggle/section is also suppressed — even if its sibling dataset still renders. Errors remain visible only for a line where this filter hides neither dataset.
+- **Checking this checkbox also disables "Hide unchanged rows" and "Hide unchanged columns"**, forcing both off for as long as it's checked. The reasoning: every dataset still shown under this filter is, by definition, entirely unchanged rows and columns — so hiding "unchanged" rows/columns would hide everything there is to look at, defeating the point of this view. Each checkbox's previous checked state is remembered and restored automatically when "Show no changes only" is unchecked again; the user's choice isn't lost, just temporarily overridden while it would be counterproductive.
 - Toggling re-renders immediately, no reload.
 
 **"Show errors only" checkbox — unchecked by default:**
@@ -223,8 +231,11 @@ Each input changes group is labeled **"Line N"** in the UI, using its `testInfo`
 - [ ] Unchecking "Hide unchanged columns" restores the `identifier` and `date` columns to both the tables and their captions.
 - [ ] Toggling "Hide unchanged columns" on and off does not change the pixel width of the `id` column (or any other column that stays visible throughout).
 - [ ] Checking "Show no changes only" hides both of this sample's datasets (both have changes) and also hides its one error, leaving just the line heading visible.
+- [ ] Checking "Show no changes only" also disables "Hide unchanged rows" and "Hide unchanged columns" (greyed out, unclickable) and forces both unchecked while it's active; unchecking "Show no changes only" re-enables them and restores whatever they were set to beforehand.
 - [ ] Checking "Show errors only" with this sample (which has one error) keeps the one line visible; a hypothetical second line with zero errors would be excluded from both views under this filter.
-- [ ] The top summary line reports 1 error across 1 line for this sample, and this figure does not change when any of the four checkboxes are toggled.
+- [ ] The top summary line reports 1 error across 1 line for this sample, and this figure does not change when any of the five checkboxes are toggled.
+- [ ] A group with no dataset 2 (`header2Present: false`) renders only its Dataset 1 section — no "Dataset 2" caption, no placeholder message, nothing — in both view modes and regardless of any checkbox state.
+- [ ] Removing the normally-expected blank line (or adding an extra one) immediately before the next group's `InputLine` row still produces correct parsing: the current group ends cleanly (whatever it had so far) and the next group starts at the right place, with a parser warning noting the mismatch rather than a misparse or crash.
 
 ---
 
