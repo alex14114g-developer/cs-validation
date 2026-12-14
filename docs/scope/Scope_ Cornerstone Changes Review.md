@@ -13,7 +13,7 @@ Each structural unit in the file (one `InputLine` header + test-info row + heade
 A CSV file contains one or more **input changes groups**, each laid out as follows:
 
 1. `InputLine` header row — its first column is named `InputLine`; other columns vary by source.
-2. One **test-info row** — values under the InputLine header row. Displayed as-is, never parsed or compared. Used (minus the InputLine column itself) as the group's "Line N" label.
+2. One **test-info row** — values under the InputLine header row. Displayed as-is, never parsed or compared. Used (minus the InputLine column itself) as the group's "Line N" label. A column whose name is a genuinely empty string is also omitted from the label.
 3. One blank line.
 4. **header1** row (column names for dataset 1), followed by header1's **Original** rows (zero or more).
 5. Two blank lines.
@@ -49,14 +49,15 @@ Standard CSV comma delimiting and quoting (a value containing a comma is wrapped
 
 - **Self-contained HTML page**, published as a Claude Artifact. No server, no network calls from the page itself — nothing in the loaded CSV leaves the browser.
 - **Loading:** drag-and-drop or a multi-file picker (standard `<input type="file">`). No predefined folder, no manifest file. One file reviewed at a time for now.
+- **The controls bar (view toggle, line selector, and all checkboxes) stays pinned to the top of the page while scrolling** through a long All Lines view or a long single line, instead of scrolling out of view.
 - **Default view: Single Line.** A selector lists every input changes group by its test-info row values, excluding the `InputLine` column itself (e.g. "employee id: 1", not "InputLine: NULL, employee id: 1"). Picking one shows just that group, labeled "Line N".
 - **Alternate view: All Lines**, stacked on the page, each clearly separated and labeled the same way.
-- In both views, **only rows that differ are shown by default** (changed, new, and missing rows). Values appear in their normal row position — not pulled out side-by-side — with the differing cells highlighted.
-- **Row display order**: changed rows first, then new rows, then missing rows — each kept in its own relative order — and, only when "Show all rows" is on, unchanged rows appended last.
-- A **"Show all rows" option** additionally shows unchanged rows (Original and Updated match exactly), shown plainly with no highlight. Off by default.
-- A **"Collapse unchanged columns" option** hides any column (other than the id column) that has no differences anywhere in that dataset, so only columns that actually changed are shown. The table narrows to fit the remaining columns rather than stretching full-width with blank space. Off by default.
-- A **"Show only datasets without changes" option** filters to show just the clean (no changes) dataset(s) within each line, hiding any dataset that has at least one change. A line can end up showing only one of its two datasets if the other has changes. Since error messages belong to the whole line rather than one dataset, hiding either dataset this way also hides that line's errors. Off by default.
-- **A summary line at the top of the page** reports the total number of input changes groups versus how many have at least one change, once a file is loaded.
+- **Row display order**: changed rows first, then new rows, then missing rows — each kept in its own relative order — and, only when unchanged rows are shown (see below), they're appended last.
+- **"Hide unchanged rows"** (checked by default): when checked, only rows that differ are shown (changed, new, and missing rows). Unchecking it also shows unchanged rows (Original and Updated match exactly), plain with no highlight.
+- **"Hide unchanged columns"** (checked by default): when checked, hides any column (other than the id column) that has no differences anywhere in that dataset, so only columns that actually changed are shown. The table narrows to fit the remaining columns rather than stretching full-width, and a hidden column also disappears from the dataset's caption text. Crucially, toggling this never changes the width of a column that stays visible — tables always size to their own content, in both states, so nothing resizes, only the hidden columns' space disappears.
+- **"Show no changes only"** (unchecked by default): filters to show just the clean (no changes) dataset(s) within each line, hiding any dataset that has at least one change. A line can end up showing only one of its two datasets if the other has changes. Since error messages belong to the whole line rather than one dataset, hiding either dataset this way also hides that line's errors.
+- **"Show errors only"** (unchecked by default): filters to show just the lines that have at least one error message — in both Single Line (the line selector only lists matching lines) and All Lines (only matching lines are rendered) views.
+- **A summary line at the top of the page** reports the total number of input changes groups versus how many have at least one change, plus the total number of error messages and how many lines they're spread across, once a file is loaded. This summary always reflects the whole loaded file and is unaffected by any of the toggles above.
 - **Error messages are hidden by default**, with a per-line control to reveal them. This shown/hidden state stays as you left it ("sticky") when switching between lines or toggling any of the view options above — it only resets when a new file is loaded.
 
 ## Out of scope (for this iteration)

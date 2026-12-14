@@ -68,8 +68,15 @@
   #controls {
     display: none;
     align-items: center;
+    flex-wrap: wrap;
     gap: 0.75rem;
     margin-bottom: 1.25rem;
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: var(--bg);
+    padding: 0.6rem 0;
+    border-bottom: 1px solid var(--border);
   }
   button {
     font: inherit;
@@ -119,11 +126,7 @@
   }
   table {
     border-collapse: collapse;
-    width: 100%;
     font-size: 0.85rem;
-  }
-  table.collapsed-cols {
-    width: auto;
   }
   th, td {
     border: 1px solid var(--border);
@@ -209,9 +212,10 @@
   <div id="controls">
     <button id="modeToggle">Switch to All Lines view</button>
     <select id="groupSelect"></select>
-    <label><input type="checkbox" id="showAllRowsToggle"> Show all rows</label>
-    <label><input type="checkbox" id="collapseColsToggle"> Collapse unchanged columns</label>
-    <label><input type="checkbox" id="onlyCleanToggle"> Show only datasets without changes</label>
+    <label><input type="checkbox" id="hideUnchangedRowsToggle" checked> Hide unchanged rows</label>
+    <label><input type="checkbox" id="hideUnchangedColsToggle" checked> Hide unchanged columns</label>
+    <label><input type="checkbox" id="onlyCleanToggle"> Show no changes only</label>
+    <label><input type="checkbox" id="onlyErrorsToggle"> Show errors only</label>
   </div>
 
   <div id="content"></div>
@@ -412,7 +416,7 @@
   function formatGroupLabel(group) {
     const parts = [];
     for (let i = 0; i < group.inputLineHeader.length; i++) {
-      const colName = group.inputLineHeader[i] || ("col" + (i + 1));
+      const colName = group.inputLineHeader[i] !== undefined ? group.inputLineHeader[i] : ("col" + (i + 1));
       if (colName.trim() === "" || colName.trim() === "InputLine") continue;
       const val = group.testInfo[i] !== undefined ? group.testInfo[i] : "";
       parts.push(colName + ": " + val);
@@ -437,7 +441,7 @@
     return row && row[idx] !== undefined ? row[idx] : "";
   }
 
-  function renderDataset(dataset, diff, title, showAllRows, collapseUnchangedCols) {
+  function renderDataset(dataset, diff, title, hideUnchangedRows, collapseUnchangedCols) {
     const section = document.createElement("div");
     section.className = "dataset";
 
@@ -445,9 +449,9 @@
     const newOnes = diff.entries.filter(function (e) { return e.type === "new"; });
     const missing = diff.entries.filter(function (e) { return e.type === "missing"; });
     const unchanged = diff.entries.filter(function (e) { return e.type === "unchanged"; });
-    const visibleEntries = showAllRows
-      ? changed.concat(newOnes, missing, unchanged)
-      : changed.concat(newOnes, missing);
+    const visibleEntries = hideUnchangedRows
+      ? changed.concat(newOnes, missing)
+      : changed.concat(newOnes, missing, unchanged);
 
     let visibleColumnIndices = dataset.columns.map(function (_, idx) { return idx; });
     if (collapseUnchangedCols) {
@@ -467,13 +471,12 @@
     if (visibleEntries.length === 0) {
       const p = document.createElement("p");
       p.className = "no-diff";
-      p.textContent = showAllRows ? "No rows." : "No differences.";
+      p.textContent = hideUnchangedRows ? "No differences." : "No rows.";
       section.appendChild(p);
       return section;
     }
 
     const table = document.createElement("table");
-    if (collapseUnchangedCols) table.className = "collapsed-cols";
     const thead = document.createElement("thead");
     const headRow = document.createElement("tr");
     const rowLabelTh = document.createElement("th");
@@ -546,7 +549,7 @@
     });
   }
 
-  function renderGroup(group, index, showAllRows, collapseUnchangedCols, onlyCleanDatasets) {
+  function renderGroup(group, index, hideUnchangedRows, collapseUnchangedCols, onlyCleanDatasets) {
     const container = document.createElement("section");
     container.className = "group";
 
@@ -562,13 +565,13 @@
     if (!onlyCleanDatasets || diff1Clean) {
       container.appendChild(renderDataset(
         group.header1, diff1, "Dataset 1",
-        showAllRows, collapseUnchangedCols
+        hideUnchangedRows, collapseUnchangedCols
       ));
     }
     if (!onlyCleanDatasets || diff2Clean) {
       container.appendChild(renderDataset(
         group.header2, diff2, "Dataset 2",
-        showAllRows, collapseUnchangedCols
+        hideUnchangedRows, collapseUnchangedCols
       ));
     }
 
@@ -611,9 +614,10 @@
 
   let currentGroups = [];
   let viewMode = "single";
-  let showAllRows = false;
-  let collapseUnchangedCols = false;
+  let hideUnchangedRows = true;
+  let collapseUnchangedCols = true;
   let onlyCleanDatasets = false;
+  let onlyErrorLines = false;
   let groupErrorVisibility = {};
 
   const contentEl = document.getElementById("content");
@@ -621,9 +625,10 @@
   const summaryEl = document.getElementById("summary");
   const modeToggleBtn = document.getElementById("modeToggle");
   const groupSelect = document.getElementById("groupSelect");
-  const showAllRowsToggle = document.getElementById("showAllRowsToggle");
-  const collapseColsToggle = document.getElementById("collapseColsToggle");
+  const hideUnchangedRowsToggle = document.getElementById("hideUnchangedRowsToggle");
+  const hideUnchangedColsToggle = document.getElementById("hideUnchangedColsToggle");
   const onlyCleanToggle = document.getElementById("onlyCleanToggle");
+  const onlyErrorsToggle = document.getElementById("onlyErrorsToggle");
   const dropzone = document.getElementById("dropzone");
   const fileInput = document.getElementById("fileInput");
 
@@ -634,28 +639,59 @@
     contentEl.appendChild(p);
   }
 
+  function renderNoMatchMessage() {
+    contentEl.innerHTML = "";
+    const p = document.createElement("p");
+    p.textContent = "No lines match the current filters.";
+    contentEl.appendChild(p);
+  }
+
+  function filteredIndices() {
+    const indices = [];
+    currentGroups.forEach(function (g, idx) {
+      if (!onlyErrorLines || g.errors.length > 0) indices.push(idx);
+    });
+    return indices;
+  }
+
   function renderAll() {
     contentEl.innerHTML = "";
     if (currentGroups.length === 0) { renderNoGroupsMessage(); return; }
-    currentGroups.forEach(function (g, idx) {
-      contentEl.appendChild(renderGroup(g, idx, showAllRows, collapseUnchangedCols, onlyCleanDatasets));
+    const indices = filteredIndices();
+    if (indices.length === 0) { renderNoMatchMessage(); return; }
+    indices.forEach(function (idx) {
+      contentEl.appendChild(renderGroup(currentGroups[idx], idx, hideUnchangedRows, collapseUnchangedCols, onlyCleanDatasets));
     });
   }
 
   function renderSingle(selectedIndex) {
     contentEl.innerHTML = "";
     if (currentGroups.length === 0) { renderNoGroupsMessage(); return; }
-    contentEl.appendChild(renderGroup(currentGroups[selectedIndex], selectedIndex, showAllRows, collapseUnchangedCols, onlyCleanDatasets));
+    if (selectedIndex === undefined || selectedIndex === null || !currentGroups[selectedIndex]) {
+      renderNoMatchMessage();
+      return;
+    }
+    contentEl.appendChild(renderGroup(currentGroups[selectedIndex], selectedIndex, hideUnchangedRows, collapseUnchangedCols, onlyCleanDatasets));
   }
 
   function populateGroupSelect() {
     groupSelect.innerHTML = "";
-    currentGroups.forEach(function (g, idx) {
+    filteredIndices().forEach(function (idx) {
       const opt = document.createElement("option");
       opt.value = String(idx);
-      opt.textContent = "Line " + (idx + 1) + ": " + formatGroupLabel(g);
+      opt.textContent = "Line " + (idx + 1) + ": " + formatGroupLabel(currentGroups[idx]);
       groupSelect.appendChild(opt);
     });
+  }
+
+  function selectAndRenderFirst() {
+    const indices = filteredIndices();
+    if (indices.length) {
+      groupSelect.value = String(indices[0]);
+      renderSingle(indices[0]);
+    } else {
+      renderSingle(undefined);
+    }
   }
 
   function updateSummary() {
@@ -665,14 +701,23 @@
       return;
     }
     let withChanges = 0;
+    let totalErrors = 0;
+    let linesWithErrors = 0;
     currentGroups.forEach(function (g) {
       const d1 = diffDataset(g.header1);
       const d2 = diffDataset(g.header2);
       if (datasetHasChanges(d1) || datasetHasChanges(d2)) withChanges++;
+      if (g.errors.length > 0) {
+        totalErrors += g.errors.length;
+        linesWithErrors++;
+      }
     });
     summaryEl.style.display = "block";
-    summaryEl.textContent = currentGroups.length + " input changes group" + (currentGroups.length === 1 ? "" : "s") +
+    let text = currentGroups.length + " input changes group" + (currentGroups.length === 1 ? "" : "s") +
       " total \u2014 " + withChanges + " with changes, " + (currentGroups.length - withChanges) + " unchanged.";
+    text += " " + totalErrors + " error" + (totalErrors === 1 ? "" : "s") +
+      (totalErrors > 0 ? " across " + linesWithErrors + " line" + (linesWithErrors === 1 ? "" : "s") : "") + ".";
+    summaryEl.textContent = text;
   }
 
   modeToggleBtn.addEventListener("click", function () {
@@ -681,7 +726,7 @@
       modeToggleBtn.textContent = "Switch to All Lines view";
       groupSelect.style.display = "inline-block";
       populateGroupSelect();
-      renderSingle(0);
+      selectAndRenderFirst();
     } else {
       viewMode = "all";
       modeToggleBtn.textContent = "Switch to Single Line view";
@@ -694,8 +739,8 @@
     renderSingle(parseInt(groupSelect.value, 10));
   });
 
-  showAllRowsToggle.addEventListener("change", function () {
-    showAllRows = showAllRowsToggle.checked;
+  hideUnchangedRowsToggle.addEventListener("change", function () {
+    hideUnchangedRows = hideUnchangedRowsToggle.checked;
     if (viewMode === "all") {
       renderAll();
     } else {
@@ -703,8 +748,8 @@
     }
   });
 
-  collapseColsToggle.addEventListener("change", function () {
-    collapseUnchangedCols = collapseColsToggle.checked;
+  hideUnchangedColsToggle.addEventListener("change", function () {
+    collapseUnchangedCols = hideUnchangedColsToggle.checked;
     if (viewMode === "all") {
       renderAll();
     } else {
@@ -718,6 +763,23 @@
       renderAll();
     } else {
       renderSingle(parseInt(groupSelect.value, 10));
+    }
+  });
+
+  onlyErrorsToggle.addEventListener("change", function () {
+    onlyErrorLines = onlyErrorsToggle.checked;
+    if (viewMode === "all") {
+      renderAll();
+    } else {
+      const current = parseInt(groupSelect.value, 10);
+      populateGroupSelect();
+      const indices = filteredIndices();
+      if (indices.indexOf(current) !== -1) {
+        groupSelect.value = String(current);
+        renderSingle(current);
+      } else {
+        selectAndRenderFirst();
+      }
     }
   });
 
@@ -735,7 +797,7 @@
         if (currentGroups.length) {
           groupSelect.style.display = "inline-block";
           populateGroupSelect();
-          renderSingle(0);
+          selectAndRenderFirst();
         } else {
           groupSelect.style.display = "none";
           renderAll();

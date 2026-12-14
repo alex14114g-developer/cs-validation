@@ -64,3 +64,17 @@ id,code,date
 11,567,2026-01-01
 ,,
 ,no changes required here,
+,,
+,,
+InputLine,employee id,
+NULL,4,
+,,
+id,identifier,period
+11,44,12
+33,53,
+,,
+,,
+11,44,12
+33,55,
+,,
+,second dataset is empty,
