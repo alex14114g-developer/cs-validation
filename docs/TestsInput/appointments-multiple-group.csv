@@ -78,3 +78,23 @@ id,identifier,period
 33,55,
 ,,
 ,second dataset is empty,
+,,
+,,
+InputLine,employee id,
+NULL,4,
+,,
+mysecretid,identifier,period
+11,44,12
+33,53,
+,,
+,,
+11,44,12
+33,55,
+,,
+id2,code,date
+11,567,2026-01-01
+,,
+,,
+11,567,2026-01-01
+,,
+,second dataset is empty,

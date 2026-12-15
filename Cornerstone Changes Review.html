@@ -67,8 +67,8 @@
   }
   #controls {
     display: none;
-    align-items: center;
-    flex-wrap: wrap;
+    flex-direction: column;
+    align-items: stretch;
     gap: 0.75rem;
     margin-bottom: 1.25rem;
     position: sticky;
@@ -77,6 +77,12 @@
     background: var(--bg);
     padding: 0.6rem 0;
     border-bottom: 1px solid var(--border);
+  }
+  .control-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
   }
   button {
     font: inherit;
@@ -216,12 +222,16 @@
   <div id="summary" style="display:none"></div>
 
   <div id="controls">
-    <button id="modeToggle">Switch to All Lines view</button>
-    <select id="groupSelect"></select>
-    <label><input type="checkbox" id="hideUnchangedRowsToggle" checked> Hide unchanged rows</label>
-    <label><input type="checkbox" id="hideUnchangedColsToggle" checked> Hide unchanged columns</label>
-    <label><input type="checkbox" id="onlyCleanToggle"> Show no changes only</label>
-    <label><input type="checkbox" id="onlyErrorsToggle"> Show errors only</label>
+    <div class="control-row">
+      <button id="modeToggle">Switch to All Lines view</button>
+      <select id="groupSelect"></select>
+    </div>
+    <div class="control-row">
+      <label><input type="checkbox" id="hideUnchangedRowsToggle" checked> Hide unchanged rows</label>
+      <label><input type="checkbox" id="hideUnchangedColsToggle" checked> Hide unchanged columns</label>
+      <label><input type="checkbox" id="onlyCleanToggle"> Show no changes only</label>
+      <label><input type="checkbox" id="onlyErrorsToggle"> Show errors only</label>
+    </div>
   </div>
 
   <div id="content"></div>
@@ -282,7 +292,7 @@
 
   function looksLikeIdColumn(name) {
     if (!name) return false;
-    return /id$/i.test(name.trim());
+    return /id(?:[\s_-]*\d+)?$/i.test(name.trim());
   }
 
   function parseGroups(text) {
@@ -346,9 +356,8 @@
         }
       }
 
-      // header2 is optional: only treat the next row as header2's columns if
-      // its first column name looks like an id column. Otherwise, leave
-      // header2 empty and fall through to error/next-group handling.
+      // header2 is optional. Its first-column name identifies it as a table;
+      // id names may include an optional numeric suffix.
       if (i < n && !isBlankLine(lines[i]) && !isGroupHeaderLine(lines[i])) {
         const candidate = parseCSVLine(lines[i]);
         if (looksLikeIdColumn(candidate[0])) {
@@ -383,38 +392,83 @@
 
   // ---------- Diff engine ----------
 
+  function diffColumnsForRows(originalRow, updatedRow) {
+    const diffColumns = [];
+    const maxLen = Math.max(originalRow.length, updatedRow.length);
+    for (let c = 0; c < maxLen; c++) {
+      const a = (originalRow[c] || "").trim();
+      const b = (updatedRow[c] || "").trim();
+      if (a !== b) diffColumns.push(c);
+    }
+    return diffColumns;
+  }
+
   function diffDataset(ds) {
-    const origMap = new Map();
-    ds.original.forEach(function (row) { origMap.set((row[0] || "").trim(), row); });
+    const originalsById = new Map();
+    const originalEntries = [];
+    ds.original.forEach(function (row) {
+      const id = (row[0] || "").trim();
+      const entry = { id: id, row: row, matched: false };
+      originalEntries.push(entry);
+      if (!originalsById.has(id)) originalsById.set(id, []);
+      originalsById.get(id).push(entry);
+    });
 
-    const updatedIds = new Set();
-    const entries = [];
+    const entriesByUpdatedIndex = new Array(ds.updated.length);
+    const unmatchedUpdated = [];
 
-    ds.updated.forEach(function (updRow) {
+    // Match exact rows first so duplicate ids cannot hide an unchanged row
+    // behind a changed row with the same id.
+    ds.updated.forEach(function (updRow, index) {
       const id = (updRow[0] || "").trim();
-      updatedIds.add(id);
-      if (origMap.has(id)) {
-        const origRow = origMap.get(id);
-        const diffColumns = [];
-        const maxLen = Math.max(origRow.length, updRow.length);
-        for (let c = 0; c < maxLen; c++) {
-          const a = (origRow[c] || "").trim();
-          const b = (updRow[c] || "").trim();
-          if (a !== b) diffColumns.push(c);
+      const candidates = originalsById.get(id) || [];
+      let matchIndex = -1;
+      for (let i = 0; i < candidates.length; i++) {
+        if (diffColumnsForRows(candidates[i].row, updRow).length === 0) {
+          matchIndex = i;
+          break;
         }
-        if (diffColumns.length > 0) {
-          entries.push({ type: "changed", id: id, originalRow: origRow, updatedRow: updRow, diffColumns: diffColumns });
-        } else {
-          entries.push({ type: "unchanged", id: id, originalRow: origRow, updatedRow: updRow, diffColumns: [] });
-        }
+      }
+
+      if (matchIndex !== -1) {
+        const originalEntry = candidates.splice(matchIndex, 1)[0];
+        originalEntry.matched = true;
+        entriesByUpdatedIndex[index] = {
+          type: "unchanged", id: id, originalRow: originalEntry.row,
+          updatedRow: updRow, diffColumns: []
+        };
       } else {
-        entries.push({ type: "new", id: id, updatedRow: updRow });
+        unmatchedUpdated.push({ index: index, id: id, row: updRow });
       }
     });
 
-    origMap.forEach(function (row, id) {
-      if (!updatedIds.has(id)) {
-        entries.push({ type: "missing", id: id, originalRow: row });
+    // Pair remaining rows with the next unmatched Original row for that id.
+    unmatchedUpdated.forEach(function (updatedEntry) {
+      const candidates = originalsById.get(updatedEntry.id) || [];
+      if (candidates.length > 0) {
+        const originalEntry = candidates.shift();
+        originalEntry.matched = true;
+        const diffColumns = diffColumnsForRows(originalEntry.row, updatedEntry.row);
+        entriesByUpdatedIndex[updatedEntry.index] = diffColumns.length > 0
+          ? {
+              type: "changed", id: updatedEntry.id, originalRow: originalEntry.row,
+              updatedRow: updatedEntry.row, diffColumns: diffColumns
+            }
+          : {
+              type: "unchanged", id: updatedEntry.id, originalRow: originalEntry.row,
+              updatedRow: updatedEntry.row, diffColumns: []
+            };
+      } else {
+        entriesByUpdatedIndex[updatedEntry.index] = {
+          type: "new", id: updatedEntry.id, updatedRow: updatedEntry.row
+        };
+      }
+    });
+
+    const entries = entriesByUpdatedIndex;
+    originalEntries.forEach(function (originalEntry) {
+      if (!originalEntry.matched) {
+        entries.push({ type: "missing", id: originalEntry.id, originalRow: originalEntry.row });
       }
     });
 
@@ -562,13 +616,21 @@
         });
         tbody.appendChild(tr);
       } else {
-        const tr = document.createElement("tr");
-        tr.className = "row-unchanged";
-        tr.appendChild(makeCell("\u2014", true));
+        const trO = document.createElement("tr");
+        trO.className = "row-unchanged";
+        trO.appendChild(makeCell("Original", true));
         visibleColumnIndices.forEach(function (idx) {
-          tr.appendChild(makeCell(cellVal(entry.updatedRow, idx), false, null));
+          trO.appendChild(makeCell(cellVal(entry.originalRow, idx), false, null));
         });
-        tbody.appendChild(tr);
+        tbody.appendChild(trO);
+
+        const trU = document.createElement("tr");
+        trU.className = "row-unchanged";
+        trU.appendChild(makeCell("Updated", true));
+        visibleColumnIndices.forEach(function (idx) {
+          trU.appendChild(makeCell(cellVal(entry.updatedRow, idx), false, null));
+        });
+        tbody.appendChild(trU);
       }
     });
 
@@ -584,6 +646,21 @@
   }
 
   function renderGroup(group, index, hideUnchangedRows, collapseUnchangedCols, onlyCleanDatasets) {
+    const diff1 = diffDataset(group.header1);
+    const diff1Clean = !datasetHasChanges(diff1);
+    const diff2 = group.header2Present ? diffDataset(group.header2) : null;
+    const diff2Clean = group.header2Present ? !datasetHasChanges(diff2) : true;
+    const showDataset1 = (!onlyCleanDatasets || diff1Clean) &&
+      (!onlyCleanDatasets || diff1.entries.length > 0);
+    const showDataset2 = group.header2Present && (!onlyCleanDatasets || diff2Clean) &&
+      (!onlyCleanDatasets || diff2.entries.length > 0);
+    const anyDatasetHidden = onlyCleanDatasets && (!diff1Clean || !diff2Clean);
+    const showErrors = group.errors.length > 0 && !anyDatasetHidden;
+
+    // In no-changes mode, skip datasets that have no rows at all. If the
+    // group has nothing else to show, omit the group as well.
+    if (!showDataset1 && !showDataset2 && !showErrors) return null;
+
     const container = document.createElement("section");
     container.className = "group";
 
@@ -591,27 +668,19 @@
     h3.textContent = "Line " + (index + 1) + ": " + formatGroupLabel(group);
     container.appendChild(h3);
 
-    const diff1 = diffDataset(group.header1);
-    const diff1Clean = !datasetHasChanges(diff1);
-    const diff2 = group.header2Present ? diffDataset(group.header2) : null;
-    const diff2Clean = group.header2Present ? !datasetHasChanges(diff2) : true;
-
-    if (!onlyCleanDatasets || diff1Clean) {
+    if (showDataset1) {
       container.appendChild(renderDataset(
         group.header1, diff1, "Dataset 1",
         hideUnchangedRows, collapseUnchangedCols
       ));
     }
-    if (group.header2Present && (!onlyCleanDatasets || diff2Clean)) {
+    if (showDataset2) {
       container.appendChild(renderDataset(
         group.header2, diff2, "Dataset 2",
         hideUnchangedRows, collapseUnchangedCols
       ));
     }
-
-    const anyDatasetHidden = onlyCleanDatasets && (!diff1Clean || !diff2Clean);
-
-    if (group.errors.length && !anyDatasetHidden) {
+    if (showErrors) {
       const isShown = !!groupErrorVisibility[index];
       const btn = document.createElement("button");
       btn.className = "error-toggle";
@@ -693,9 +762,15 @@
     if (currentGroups.length === 0) { renderNoGroupsMessage(); return; }
     const indices = filteredIndices();
     if (indices.length === 0) { renderNoMatchMessage(); return; }
+    let renderedCount = 0;
     indices.forEach(function (idx) {
-      contentEl.appendChild(renderGroup(currentGroups[idx], idx, hideUnchangedRows, collapseUnchangedCols, onlyCleanDatasets));
+      const renderedGroup = renderGroup(currentGroups[idx], idx, hideUnchangedRows, collapseUnchangedCols, onlyCleanDatasets);
+      if (renderedGroup) {
+        contentEl.appendChild(renderedGroup);
+        renderedCount++;
+      }
     });
+    if (renderedCount === 0) renderNoMatchMessage();
   }
 
   function renderSingle(selectedIndex) {
@@ -705,7 +780,9 @@
       renderNoMatchMessage();
       return;
     }
-    contentEl.appendChild(renderGroup(currentGroups[selectedIndex], selectedIndex, hideUnchangedRows, collapseUnchangedCols, onlyCleanDatasets));
+    const renderedGroup = renderGroup(currentGroups[selectedIndex], selectedIndex, hideUnchangedRows, collapseUnchangedCols, onlyCleanDatasets);
+    if (renderedGroup) contentEl.appendChild(renderedGroup);
+    else renderNoMatchMessage();
   }
 
   function populateGroupSelect() {
