@@ -144,6 +144,12 @@
   thead th {
     background: var(--header-bg);
     font-weight: 600;
+    white-space: nowrap;
+    word-break: normal;
+  }
+  .table-scroll {
+    overflow-x: auto;
+    max-width: 100%;
   }
   tbody th {
     background: var(--header-bg);
@@ -290,6 +296,14 @@
     return f[0] === "InputLine";
   }
 
+  function trimTrailingEmptyColumns(columns) {
+    const result = columns.slice();
+    while (result.length > 1 && result[result.length - 1].trim() === "") {
+      result.pop();
+    }
+    return result;
+  }
+
   function looksLikeIdColumn(name) {
     if (!name) return false;
     return /id(?:[\s_-]*\d+)?$/i.test(name.trim());
@@ -342,7 +356,7 @@
 
       if (consumeBlanks(1) < 1) warnings.push("Expected a blank line after the test-info row.");
 
-      if (i < n) { group.header1.columns = parseCSVLine(lines[i]); i++; }
+      if (i < n) { group.header1.columns = trimTrailingEmptyColumns(parseCSVLine(lines[i])); i++; }
       if (!looksLikeIdColumn(group.header1.columns[0])) {
         warnings.push('Dataset 1 column "' + (group.header1.columns[0] || "") + '" is expected to end in "id".');
       }
@@ -362,7 +376,7 @@
         const candidate = parseCSVLine(lines[i]);
         if (looksLikeIdColumn(candidate[0])) {
           group.header2Present = true;
-          group.header2.columns = candidate;
+          group.header2.columns = trimTrailingEmptyColumns(candidate);
           i++;
           group.header2.original = consumeDataRows();
 
@@ -635,7 +649,10 @@
     });
 
     table.appendChild(tbody);
-    section.appendChild(table);
+    const scrollWrap = document.createElement("div");
+    scrollWrap.className = "table-scroll";
+    scrollWrap.appendChild(table);
+    section.appendChild(scrollWrap);
     return section;
   }
 

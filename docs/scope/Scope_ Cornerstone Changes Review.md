@@ -19,20 +19,20 @@ A CSV file contains one or more **input changes groups**, each laid out as follo
 5. Two blank lines.
 6. header1's **Updated** rows (zero or more).
 7. One blank line.
-8. **header2** row (column names for dataset 2) and its Original/Updated pair, laid out exactly like header1's - **but dataset 2 is optional**. Some groups have only dataset 1. There's no explicit marker for "no dataset 2"; the page recognizes a first column name ending in "id", optionally followed by a number. Other rows remain error messages.
+8. **header2** row (column names for dataset 2) and its Original/Updated pair, laid out exactly like header1's — **but dataset 2 is optional**. Some groups have only dataset 1. There's no explicit marker for "no dataset 2"; the page figures it out from the id-column rule below (if the next row doesn't look like a dataset header, there's no dataset 2 in this group).
 9. **Error message rows** (zero or more) — free-text sentences that may start at any column position (preceded by empty cells). Hidden by default, shown only on request, per group.
 
 The next input changes group may or may not begin with a fresh `InputLine` header row, and may or may not be separated from the previous group by the "expected" number of blank lines — the parser identifies a new group by the `InputLine` marker itself, not by blank-line counting, so it isn't thrown off by extra, missing, or miscounted blank lines around a group boundary.
 
 Standard CSV comma delimiting and quoting (a value containing a comma is wrapped in double quotes).
 
-**The id column** - the first column of each dataset - is used to match Original and Updated rows. Names ending in "id", optionally followed by a number, are recognized (`id`, `ID`, `employee id`, `CustomerID`, `id1`, `id 2`, `id_3`, `CustomerID3`, ...). This rule also identifies Dataset 2 headers, so error rows are not mistaken for tables.
+**The id column** — the first column of header1, and of header2 when present — isn't required to be named literally "id". Any column name ending in "id", case-insensitively (`id`, `ID`, `employee id`, `CustomerID`, ...) qualifies. This is also how the page tells a real dataset-2 header apart from an error line or the next group's header: if the candidate row's first column doesn't look like an id column, it isn't treated as dataset 2's header.
 
 ## Data model
 
 - header1 and header2 are **two completely independent datasets** (different sources, different columns, unrelated row ids). Everything below applies separately to each. **Dataset 2 isn't always present** — a group may have only dataset 1, in which case nothing related to dataset 2 is shown for that group (no caption, no empty-state message — it simply isn't there).
-- The **first column** of each dataset is the row id. A name ending in "id", optionally followed by a number, is recognized directly.
-- Rows are matched between Original and Updated **by id, not by position**. Duplicate ids are preserved: exact row matches pair one to one first, remaining rows with that id pair as changes, and extra rows remain new or missing.
+- The **first column** of header1 (resp. header2) is the row id. Its name only needs to end in "id" (case-insensitive), optionally followed by a number (`id`, `CustomerID`, `id1`, `custid_2`, ...) — it doesn't have to be literally "id".
+- Rows are matched between Original and Updated **by id, not by position**. **Duplicate ids within one dataset are supported**: if the same id appears on more than one row, each Original row is paired with exactly one Updated row (preferring an exact match first, so an unchanged pair doesn't get mismatched into looking like a false change), rather than silently collapsing to only the last row with that id.
 - Every Original id is expected to exist in Updated. Updated may also contain ids not present in Original (new rows). If an Original id turns out to be missing from Updated anyway, the page still displays it rather than erroring out — see "Missing rows" below.
 
 ## Comparison rules
@@ -47,19 +47,18 @@ Standard CSV comma delimiting and quoting (a value containing a comma is wrapped
 ## Page behavior
 
 - **Self-contained HTML page**, published as a Claude Artifact. No server, no network calls from the page itself — nothing in the loaded CSV leaves the browser.
-- **Loading:** drag-and-drop or a file picker (standard `<input type="file">`). No predefined folder, no manifest file. One file reviewed at a time for now.
-- **The controls bar stays pinned to the top of the page while scrolling** through a long All Lines view or a long single line. The view toggle and line selector occupy the first row; all checkboxes start on a second row and may wrap on narrow screens.
+- **Loading:** drag-and-drop or a multi-file picker (standard `<input type="file">`). No predefined folder, no manifest file. One file reviewed at a time for now.
+- **The controls bar (view toggle, line selector, and all checkboxes) stays pinned to the top of the page while scrolling** through a long All Lines view or a long single line, instead of scrolling out of view. It's laid out on two rows — the view toggle and line selector on one, the checkboxes on the other — so it stays readable rather than one long wrapping line.
 - **Default view: Single Line.** A selector lists every input changes group by its test-info row values, excluding the `InputLine` column itself (e.g. "employee id: 1", not "InputLine: NULL, employee id: 1"). Picking one shows just that group, labeled "Line N".
 - **Alternate view: All Lines**, stacked on the page, each clearly separated and labeled the same way.
 - **Row display order**: changed rows first, then new rows, then missing rows — each kept in its own relative order — and, only when unchanged rows are shown (see below), they're appended last.
-- **"Hide unchanged rows"** (checked by default): when checked, only rows that differ are shown (changed, new, and missing rows). Unchecking it also shows unchanged rows as separate Original and Updated lines, with no highlight.
-- **"Hide unchanged columns"** (checked by default): when checked, hides any column (other than the id column) that has no differences anywhere in that dataset, so only columns that actually changed are shown. The table narrows to fit the remaining columns rather than stretching full-width, and a hidden column also disappears from the dataset's caption text. Crucially, toggling this never changes the width of a column that stays visible — tables always size to their own content, in both states, so nothing resizes, only the hidden columns' space disappears.
-- **"Show no changes only"** (unchecked by default): filters to show just the clean (no changes) dataset(s) within each line, hiding any dataset that has at least one change. A line can end up showing only one of its two datasets if the other has changes (a line with no dataset 2 at all is unaffected — it just shows dataset 1 as usual). Since error messages belong to the whole line rather than one dataset, hiding either dataset this way also hides that line's errors. Because every dataset shown under this filter is, by definition, entirely unchanged, checking it also disables "Hide unchanged rows" and "Hide unchanged columns" (forcing both off while it's active) — otherwise there'd be nothing left to show. Each is restored to its prior state when this filter is turned back off.
+- **"Hide unchanged rows"** (checked by default): when checked, only rows that differ are shown (changed, new, and missing rows). Unchecking it also shows unchanged rows (Original and Updated match exactly) as a plain Original/Updated pair with no highlight, matching the row rhythm of a changed pair.
+- **"Hide unchanged columns"** (checked by default): when checked, hides any column (other than the id column) that has no differences anywhere in that dataset, so only columns that actually changed are shown. The table narrows to fit the remaining columns rather than stretching full-width, and a hidden column also disappears from the dataset's caption text. Crucially, toggling this never changes the width of a column that stays visible — tables always size to their own content, in both states, so nothing resizes, only the hidden columns' space disappears. Each dataset's own columns are entirely its own — a column from one table is never fabricated into a different table just because that other table has it. This also covers a common CSV-export quirk: if a dataset's header row was padded with extra trailing empty fields (so it looks as wide as a different, larger dataset in the same file), those trailing blank-named columns are trimmed off rather than shown as bogus empty columns.
+- A dataset with many columns scrolls horizontally within its own table rather than squeezing its column headers until the text breaks into one character per line.
+- **"Show no changes only"** (unchecked by default): filters to show just the clean (no changes), non-empty dataset(s) within each line, hiding any dataset that has at least one change or that's simply empty. If this leaves a line with nothing to show at all (no dataset, no errors), the whole line is omitted rather than showing a bare heading. A line can end up showing only one of its two datasets if the other has changes (a line with no dataset 2 at all is unaffected — it just shows dataset 1 as usual). Since error messages belong to the whole line rather than one dataset, hiding either dataset this way also hides that line's errors. Because every dataset shown under this filter is, by definition, entirely unchanged, checking it also disables "Hide unchanged rows" and "Hide unchanged columns" (forcing both off while it's active) — otherwise there'd be nothing left to show. Each is restored to its prior state when this filter is turned back off.
 - **"Show errors only"** (unchecked by default): filters to show just the lines that have at least one error message — in both Single Line (the line selector only lists matching lines) and All Lines (only matching lines are rendered) views.
 - **A summary line at the top of the page** reports the total number of input changes groups versus how many have at least one change, plus the total number of error messages and how many lines they're spread across, once a file is loaded. This summary always reflects the whole loaded file and is unaffected by any of the toggles above.
 - **Error messages are hidden by default**, with a per-line control to reveal them. This shown/hidden state stays as you left it ("sticky") when switching between lines or toggling any of the view options above — it only resets when a new file is loaded.
-
-**Empty datasets in "Show no changes only" mode:** clean datasets with no rows are omitted. A group with no visible dataset and no visible errors is omitted too.
 
 ## Out of scope (for this iteration)
 
@@ -71,8 +70,8 @@ Standard CSV comma delimiting and quoting (a value containing a comma is wrapped
 
 ## Reference sample
 
-`docs/TestsInput/appointments-single-group.csv` is the sample for one complete input changes group. `docs/TestsInput/appointments-multiple-group.csv` covers multiple groups, including clean data and empty datasets.
+`validation-example1.csv` (provided) is a verified real-world example of one complete input changes group and is the ground truth for the exact file-layout parsing rules above.
 
-## Detailed specification
+## Next step
 
-The page is implemented in `Cornerstone Changes Review.html`. Its detailed design and acceptance criteria are in `docs/specs/Spec_ Cornerstone Changes Review.md`.
+Proceed to **/architect** to turn this into a detailed spec per component (CSV parser, group/dataset model, diff engine, color assignment, rendering/ view modes) with concrete acceptance criteria.
